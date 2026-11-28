@@ -1,0 +1,84 @@
+name: Build IPA
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create app
+        run: |
+          mkdir -p Sources
+          cat > Sources/App.swift <<'EOF'
+          import UIKit
+          import WebKit
+
+          @main
+          class AppDelegate: UIResponder, UIApplicationDelegate {
+            var window: UIWindow?
+            func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+              window = UIWindow(frame: UIScreen.main.bounds)
+              window?.rootViewController = WebVC()
+              window?.makeKeyAndVisible()
+              return true
+            }
+          }
+
+          class WebVC: UIViewController, WKUIDelegate {
+            var web: WKWebView!
+            override func viewDidLoad() {
+              super.viewDidLoad()
+              let cfg = WKWebViewConfiguration()
+              cfg.allowsInlineMediaPlayback = true
+              cfg.mediaTypesRequiringUserActionForPlayback = []
+              web = WKWebView(frame: view.bounds, configuration: cfg)
+              web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+              web.uiDelegate = self
+              web.scrollView.contentInsetAdjustmentBehavior = .never
+              view.addSubview(web)
+              if let url = Bundle.main.url(forResource: "index", withExtension: "html"),
+                 let html = try? String(contentsOf: url, encoding: .utf8) {
+                web.loadHTMLString(html, baseURL: URL(string: "https://gramcord.app"))
+              }
+            }
+            override var prefersStatusBarHidden: Bool { false }
+            func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+              decisionHandler(.grant)
+            }
+          }
+          EOF
+          cat > project.yml <<'EOF'
+          name: Gramcord
+          targets:
+            Gramcord:
+              type: application
+              platform: iOS
+              deploymentTarget: "15.0"
+              sources:
+                - Sources
+                - path: index.html
+                  buildPhase: resources
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.gramcord.app
+                  GENERATE_INFOPLIST_FILE: YES
+                  INFOPLIST_KEY_CFBundleDisplayName: Gramcord
+                  INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                  INFOPLIST_KEY_NSMicrophoneUsageDescription: Для голосовых сообщений
+                  INFOPLIST_KEY_NSCameraUsageDescription: Для фото и видео
+                  INFOPLIST_KEY_NSPhotoLibraryUsageDescription: Для выбора фото
+                  INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+          EOF
+      - name: Build
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Gramcord.xcodeproj -scheme Gramcord \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir Payload
+          cp -r build/Build/Products/Release-iphoneos/Gramcord.app Payload/
+          zip -qr Gramcord.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: Gramcord.ipa
